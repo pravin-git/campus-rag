@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CampusGPT</title>
+<style>
+:root{--bg:#fff;--fg:#1c1c1f;--soft:#f2f2f4;--line:#dcdce0;--accent:#4f46e5;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#18181b;--fg:#ececee;--soft:#27272a;--line:#3f3f46;--accent:#6366f1;color-scheme:dark}}
+*{box-sizing:border-box;margin:0}
+body{font:16px/1.55 system-ui,sans-serif;background:var(--bg);color:var(--fg);height:100dvh;display:flex;flex-direction:column}
+[hidden]{display:none!important}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+button,input,textarea{font:inherit;color:inherit;border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:10px 14px}
+button{cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button:disabled{opacity:.5;cursor:default}
+#gate{margin:auto;width:min(360px,90%);display:grid;gap:10px;text-align:center}
+#chat{flex:1;min-height:0;display:flex;flex-direction:column}
+#log{flex:1;overflow-y:auto;padding:20px 16px}
+.wrap{width:100%;max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+.msg{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%}
+.user{align-self:flex-end;background:var(--soft);padding:10px 14px;border-radius:18px;max-width:85%}
+.error{color:#dc2626}
+#examples{display:flex;flex-wrap:wrap;gap:8px}
+#composer{padding:12px 16px}
+#composer .wrap{flex-direction:row;align-items:flex-end}
+textarea{flex:1;resize:none;max-height:140px}
+#gateError{color:#dc2626;min-height:1.5em}
+</style>
+</head>
+<body>
+<header><strong>CampusGPT · PICT placements</strong><button id="reset" hidden>New chat</button></header>
+
+<form id="gate">
+  <h2>Enter your access code</h2>
+  <input id="code" type="password" placeholder="Access code" autocomplete="off" required>
+  <button class="primary">Continue</button>
+  <p id="gateError"></p>
+</form>
+
+<main id="chat" hidden>
+  <div id="log"><div class="wrap" id="messages"></div></div>
+  <div id="composer"><div class="wrap">
+    <textarea id="input" rows="1" maxlength="300" placeholder="Ask about placements…"></textarea>
+    <button class="primary" id="send">Send</button>
+  </div></div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const examples = [
+  "How many students did Barclays recruit in 2025-26?",
+  "Which company made the most offers in 2025-26?",
+  "What was the average package in 2023-24?"
+];
+let code = sessionStorage.getItem("code") || "";
+let busy = false;
+let chatId = 0;
+
+function add(text, kind) {
+  const el = document.createElement("div");
+  el.className = "msg " + kind;
+  el.textContent = text;
+  $("messages").append(el);
+  $("log").scrollTop = $("log").scrollHeight;
+  return el;
+}
+
+function welcome() {
+  chatId++;
+  busy = false;
+  $("send").disabled = false;
+  $("messages").replaceChildren();
+  add("Hi! Ask me anything about PICT placements. Include the company and year in each question.", "bot");
+  const box = document.createElement("div");
+  box.id = "examples";
+  for (const q of examples) {
+    const b = document.createElement("button");
+    b.textContent = q;
+    b.onclick = () => ask(q);
+    box.append(b);
+  }
+  $("messages").append(box);
+}
+
+function show(loggedIn) {
+  $("gate").hidden = loggedIn;
+  $("chat").hidden = !loggedIn;
+  $("reset").hidden = !loggedIn;
+}
+
+async function login() {
+  try {
+    const res = await fetch("/check", { headers: { "X-Access-Code": code } });
+    // 404 means access codes are not installed, so let the user in
+    if (res.ok || res.status === 404) {
+      sessionStorage.setItem("code", code);
+      welcome();
+      show(true);
+      $("input").focus();
+      return;
+    }
+    $("gateError").textContent = code ? "Invalid access code." : "";
+  } catch {
+    $("gateError").textContent = "Cannot reach the server.";
+  }
+  show(false);
+}
+
+async function ask(question) {
+  question = question.trim();
+  if (busy) return;
+  if (question.length < 3) return;
+  busy = true;
+  $("send").disabled = true;
+  $("input").value = "";
+  $("examples")?.remove();
+  add(question, "user");
+  const reply = add("Thinking…", "bot");
+  const current = chatId;
+  try {
+    const res = await fetch("/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Access-Code": code },
+      body: JSON.stringify({ question })
+    });
+    const data = await res.json();
+    if (current !== chatId) return;
+    if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Invalid question.");
+    reply.textContent = data.answer.replace(/\*\*/g, "");
+  } catch (err) {
+    if (current !== chatId) return;
+    reply.textContent = err.message;
+    reply.classList.add("error");
+  }
+  busy = false;
+  $("send").disabled = false;
+  $("log").scrollTop = $("log").scrollHeight;
+}
+
+$("gate").onsubmit = e => { e.preventDefault(); code = $("code").value.trim(); login(); };
+$("send").onclick = () => ask($("input").value);
+$("reset").onclick = welcome;
+$("input").onkeydown = e => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask($("input").value); }
+};
+login();
+</script>
+</body>
+</html>
